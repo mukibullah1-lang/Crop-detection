@@ -1,0 +1,91 @@
+
+import os
+from pathlib import Path
+from contextlib import contextmanager
+
+import pymysql
+from pymysql.cursors import DictCursor
+from dotenv import load_dotenv
+
+# Backend directory and .env path
+BACKEND_DIR = Path(__file__).resolve().parent.parent
+ENV_FILE = BACKEND_DIR / ".env"
+
+# Load backend environment variables
+if not ENV_FILE.exists():
+    raise FileNotFoundError(f".env file not found: {ENV_FILE}")
+
+load_dotenv(dotenv_path=ENV_FILE, override=True)
+
+
+def get_db_config():
+    password = os.getenv("MYSQL_PASSWORD")
+
+    if password is None:
+        raise ValueError(
+            "MYSQL_PASSWORD is missing from backend .env file"
+        )
+
+    return {
+        "host": os.getenv("MYSQL_HOST", "localhost").strip(),
+        "port": int(os.getenv("MYSQL_PORT", "3306")),
+        "user": os.getenv("MYSQL_USER", "root").strip(),
+        "password": password.strip(),
+        "database": os.getenv(
+            "MYSQL_DATABASE", "titans_agriculture"
+        ).strip(),
+        "charset": "utf8mb4",
+        "cursorclass": DictCursor,
+        "autocommit": False,
+        "connect_timeout": 5,
+    }
+
+
+@contextmanager
+def get_db_connection():
+    conn = pymysql.connect(**get_db_config())
+
+    try:
+        yield conn
+        conn.commit()
+
+    except Exception:
+        conn.rollback()
+        raise
+
+    finally:
+        conn.close()
+
+
+def query_all(sql, params=None):
+    with get_db_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute(sql, params or ())
+            return cursor.fetchall()
+
+
+def query_one(sql, params=None):
+    with get_db_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute(sql, params or ())
+            return cursor.fetchone()
+
+
+def execute(sql, params=None):
+    with get_db_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute(sql, params or ())
+            return cursor.lastrowid, cursor.rowcount
+
+
+def check_db_health():
+    try:
+        row = query_one("SELECT 1 AS ok")
+
+        if row and row.get("ok") == 1:
+            return True, None
+
+        return False, "Database health check failed"
+
+    except Exception as exc:
+        return False, str(exc)
